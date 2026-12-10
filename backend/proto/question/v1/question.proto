@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package question.v1;
+
+option go_package = "StackStats/gen/go/question/v1;questionv1";
+
+// Base model for gRPC SaveQuestions.
+message Question {
+  string title = 1;
+  repeated string tags = 2;
+  reserved 3;
+  reserved "body";
+  string link = 4;
+}
+
+message SaveQuestionsRequest {
+  repeated Question questions = 1;
+}
+
+message SaveQuestionsResponse {
+  int32 saved = 1;
+  int32 duplicates = 2;
+}
+
+service QuestionService {
+  rpc SaveQuestions(SaveQuestionsRequest) returns (SaveQuestionsResponse);
+}

@@ -1,0 +1,53 @@
+services:
+  mongo:
+    image: mongo:7
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+
+  data:
+    build:
+      context: ./backend
+      dockerfile: services/data/Dockerfile
+    environment:
+      DB_URI: mongodb://mongo:27017
+      GRPC_ADDR: ":50052"
+      HTTP_ADDR: ":8080"
+    ports:
+      - "8081:8080"
+      - "50052:50052"
+    depends_on:
+      - mongo
+
+  collector:
+    build:
+      context: ./backend
+      dockerfile: services/collector/Dockerfile
+    environment:
+      DATA_GRPC_ADDR: data:50052
+      DATA_HTTP_ADDR: http://data:8080
+      STACK_BASE_URL: https://api.stackexchange.com/2.3
+      STACK_API_KEY: ${STACK_API_KEY:-}
+      PAGE_SIZE: "100"
+      # 0 = all pages in month until has_more=false; resumes by existing count
+      PAGES_PER_MONTH: "0"
+      BACKFILL_FROM_YEAR: "2019"
+      REQUEST_DELAY_MS: "2000"
+      COLLECT_INTERVAL_SEC: "3600"
+      COLLECT_MODE: "backfill"
+      COLLECT_ONCE: "false"
+    depends_on:
+      - data
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "8088:80"
+    depends_on:
+      - data
+
+volumes:
+  mongo_data:
