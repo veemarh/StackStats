@@ -5,7 +5,7 @@ import type {
     TechnologyPopularity,
 } from './api'
 
-const CACHE_KEY = 'stackstats.dashboard.v1'
+const CACHE_KEY = 'stackstats.dashboard.v3'
 
 export type DashboardSnapshot = {
     savedAt: number

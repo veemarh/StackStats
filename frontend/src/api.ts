@@ -40,7 +40,9 @@ export type EngagementByTech = {
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 async function request<T>(path: string): Promise<T> {
-    const res = await fetch(`${API_BASE}${path}`)
+    const res = await fetch(`${API_BASE}${path}`, {
+        signal: AbortSignal.timeout(900_000),
+    })
     if (!res.ok) {
         throw new Error(`API ${res.status}`)
     }

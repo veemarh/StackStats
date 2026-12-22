@@ -34,7 +34,53 @@ func (r *QuestionRepo) EnsureIndexes(ctx context.Context) error {
 	_, err = r.coll.Indexes().CreateOne(ctx, mongo.IndexModel{
 		Keys: bson.D{{Key: "creation_date", Value: 1}},
 	})
+	if err != nil {
+		return err
+	}
+	_, err = r.coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "tags", Value: 1}},
+	})
 	return err
+}
+
+func trackedAliasMatch() bson.M {
+	return bson.M{"tags": bson.M{"$in": models.TrackedTechTags}}
+}
+
+func canonicalName(tag string) string {
+	if name, ok := models.CanonicalTechTag(tag); ok {
+		return name
+	}
+	return tag
+}
+
+func canonicalTechTagsExpr() bson.D {
+	branches := bson.A{}
+	for _, group := range models.TrackedTechGroups {
+		branches = append(branches, bson.D{
+			{Key: "case", Value: bson.D{{Key: "$in", Value: bson.A{"$$tag", group.Aliases}}}},
+			{Key: "then", Value: group.Name},
+		})
+	}
+	return bson.D{{Key: "$setUnion", Value: bson.A{
+		bson.D{{Key: "$map", Value: bson.D{
+			{Key: "input", Value: bson.D{{Key: "$filter", Value: bson.D{
+				{Key: "input", Value: "$tags"},
+				{Key: "as", Value: "tag"},
+				{Key: "cond", Value: bson.D{{Key: "$in", Value: bson.A{"$$tag", models.TrackedTechTags}}}},
+			}}}},
+			{Key: "as", Value: "tag"},
+			{Key: "in", Value: bson.D{{Key: "$switch", Value: bson.D{
+				{Key: "branches", Value: branches},
+				{Key: "default", Value: "$$tag"},
+			}}}},
+		}}},
+		bson.A{},
+	}}}
+}
+
+func aggregateOpts() *options.AggregateOptions {
+	return options.Aggregate().SetAllowDiskUse(true)
 }
 
 func (r *QuestionRepo) SaveMany(ctx context.Context, items []models.Question) (int32, int32, error) {
@@ -114,52 +160,43 @@ func (r *QuestionRepo) Analysis(ctx context.Context) (*models.Analysis, error) {
 }
 
 func (r *QuestionRepo) buildSolvedByTech(ctx context.Context) (*models.SolvedAnalysis, error) {
-	tags := models.TrackedTechTags
 	pipeline := mongo.Pipeline{
-		{{Key: "$unwind", Value: "$tags"}},
-		{{Key: "$match", Value: bson.M{"tags": bson.M{"$in": tags}}}},
+		{{Key: "$match", Value: trackedAliasMatch()}},
+		{{Key: "$addFields", Value: bson.D{{Key: "tech_tags", Value: canonicalTechTagsExpr()}}}},
+		{{Key: "$unwind", Value: "$tech_tags"}},
 		{{Key: "$group", Value: bson.D{
-			{Key: "_id", Value: "$tags"},
+			{Key: "_id", Value: "$tech_tags"},
 			{Key: "total", Value: bson.D{{Key: "$sum", Value: 1}}},
 			{Key: "answered", Value: bson.D{{Key: "$sum", Value: bson.D{
 				{Key: "$cond", Value: bson.A{"$is_answered", 1, 0}},
 			}}}},
 		}}},
-		{{Key: "$project", Value: bson.D{
-			{Key: "_id", Value: 0},
-			{Key: "tag", Value: "$_id"},
-			{Key: "total", Value: 1},
-			{Key: "answered", Value: 1},
-			{Key: "solved_percent", Value: bson.D{
-				{Key: "$cond", Value: bson.A{
-					bson.D{{Key: "$gt", Value: bson.A{"$total", 0}}},
-					bson.D{{Key: "$multiply", Value: bson.A{
-						bson.D{{Key: "$divide", Value: bson.A{"$answered", "$total"}}},
-						100,
-					}}},
-					0,
-				}},
-			}},
-		}}},
-		{{Key: "$sort", Value: bson.D{{Key: "total", Value: -1}}}},
 	}
 
-	cur, err := r.coll.Aggregate(ctx, pipeline)
+	cur, err := r.coll.Aggregate(ctx, pipeline, aggregateOpts())
 	if err != nil {
 		return nil, err
 	}
 	defer cur.Close(ctx)
 
-	var out []models.SolvedByTech
-	if err := cur.All(ctx, &out); err != nil {
+	var rows []struct {
+		Tag      string `bson:"_id"`
+		Total    int32  `bson:"total"`
+		Answered int32  `bson:"answered"`
+	}
+	if err := cur.All(ctx, &rows); err != nil {
 		return nil, err
 	}
-	if out == nil {
-		out = []models.SolvedByTech{}
+
+	out := make([]models.SolvedByTech, 0, len(rows))
+	for _, row := range rows {
+		item := models.SolvedByTech{Tag: canonicalName(row.Tag), Total: row.Total, Answered: row.Answered}
+		if item.Total > 0 {
+			item.SolvedPercent = round2(float64(item.Answered) * 100 / float64(item.Total))
+		}
+		out = append(out, item)
 	}
-	for i := range out {
-		out[i].SolvedPercent = round2(out[i].SolvedPercent)
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Total > out[j].Total })
 	return &models.SolvedAnalysis{ByTech: out}, nil
 }
 
@@ -173,11 +210,11 @@ func (r *QuestionRepo) PopularityByMonth(ctx context.Context) ([]models.Technolo
 			"tags":          bson.M{"$in": models.TrackedTechTags},
 			"creation_date": bson.M{"$gt": 0},
 		}}},
-		{{Key: "$unwind", Value: "$tags"}},
-		{{Key: "$match", Value: bson.M{"tags": bson.M{"$in": models.TrackedTechTags}}}},
+		{{Key: "$addFields", Value: bson.D{{Key: "tech_tags", Value: canonicalTechTagsExpr()}}}},
+		{{Key: "$unwind", Value: "$tech_tags"}},
 		{{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: bson.D{
-				{Key: "tag", Value: "$tags"},
+				{Key: "tag", Value: "$tech_tags"},
 				{Key: "date", Value: bson.D{{Key: "$dateToString", Value: bson.D{
 					{Key: "format", Value: "%Y-%m"},
 					{Key: "date", Value: bson.D{{Key: "$toDate", Value: bson.D{
@@ -188,13 +225,9 @@ func (r *QuestionRepo) PopularityByMonth(ctx context.Context) ([]models.Technolo
 			}},
 			{Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}},
 		}}},
-		{{Key: "$sort", Value: bson.D{
-			{Key: "_id.tag", Value: 1},
-			{Key: "_id.date", Value: 1},
-		}}},
 	}
 
-	cur, err := r.coll.Aggregate(ctx, pipeline)
+	cur, err := r.coll.Aggregate(ctx, pipeline, aggregateOpts())
 	if err != nil {
 		return nil, err
 	}
@@ -211,15 +244,27 @@ func (r *QuestionRepo) PopularityByMonth(ctx context.Context) ([]models.Technolo
 		return nil, err
 	}
 
-	byTag := make(map[string][]models.PopularityPoint)
+	merged := map[string]map[string]int64{}
 	for _, row := range rows {
-		byTag[row.ID.Tag] = append(byTag[row.ID.Tag], models.PopularityPoint{
-			Date: row.ID.Date, Count: row.Count,
-		})
+		name := canonicalName(row.ID.Tag)
+		if merged[name] == nil {
+			merged[name] = map[string]int64{}
+		}
+		merged[name][row.ID.Date] += row.Count
+	}
+
+	byTag := make(map[string][]models.PopularityPoint)
+	for tag, dates := range merged {
+		points := make([]models.PopularityPoint, 0, len(dates))
+		for date, count := range dates {
+			points = append(points, models.PopularityPoint{Date: date, Count: count})
+		}
+		sort.Slice(points, func(i, j int) bool { return points[i].Date < points[j].Date })
+		byTag[tag] = points
 	}
 
 	out := make([]models.TechnologyPopularity, 0, len(byTag))
-	for _, tag := range models.TrackedTechTags {
+	for _, tag := range models.TrackedTechNames {
 		if points, ok := byTag[tag]; ok {
 			out = append(out, models.TechnologyPopularity{Tag: tag, Points: points})
 		}
@@ -239,40 +284,58 @@ func (r *QuestionRepo) PopularityByMonth(ctx context.Context) ([]models.Technolo
 
 func (r *QuestionRepo) EngagementByTechnology(ctx context.Context) ([]models.EngagementByTech, error) {
 	pipeline := mongo.Pipeline{
-		{{Key: "$match", Value: bson.M{"tags": bson.M{"$in": models.TrackedTechTags}}}},
-		{{Key: "$unwind", Value: "$tags"}},
-		{{Key: "$match", Value: bson.M{"tags": bson.M{"$in": models.TrackedTechTags}}}},
+		{{Key: "$match", Value: trackedAliasMatch()}},
+		{{Key: "$addFields", Value: bson.D{{Key: "tech_tags", Value: canonicalTechTagsExpr()}}}},
+		{{Key: "$unwind", Value: "$tech_tags"}},
 		{{Key: "$group", Value: bson.D{
-			{Key: "_id", Value: "$tags"},
+			{Key: "_id", Value: "$tech_tags"},
 			{Key: "question_count", Value: bson.D{{Key: "$sum", Value: 1}}},
 			{Key: "answers", Value: bson.D{{Key: "$sum", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$answer_count", 0}}}}}},
 			{Key: "views", Value: bson.D{{Key: "$sum", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$view_count", 0}}}}}},
 		}}},
-		{{Key: "$project", Value: bson.D{
-			{Key: "_id", Value: 0},
-			{Key: "tag", Value: "$_id"},
-			{Key: "average_answers", Value: bson.D{{Key: "$divide", Value: bson.A{"$answers", "$question_count"}}}},
-			{Key: "average_views", Value: bson.D{{Key: "$divide", Value: bson.A{"$views", "$question_count"}}}},
-		}}},
-		{{Key: "$sort", Value: bson.D{{Key: "average_answers", Value: -1}}}},
 	}
 
-	cur, err := r.coll.Aggregate(ctx, pipeline)
+	cur, err := r.coll.Aggregate(ctx, pipeline, aggregateOpts())
 	if err != nil {
 		return nil, err
 	}
 	defer cur.Close(ctx)
 
-	var out []models.EngagementByTech
-	if err := cur.All(ctx, &out); err != nil {
+	var rows []struct {
+		Tag           string `bson:"_id"`
+		QuestionCount int64  `bson:"question_count"`
+		Answers       int64  `bson:"answers"`
+		Views         int64  `bson:"views"`
+	}
+	if err := cur.All(ctx, &rows); err != nil {
 		return nil, err
 	}
-	if out == nil {
-		out = []models.EngagementByTech{}
+
+	type agg struct{ count, answers, views int64 }
+	merged := map[string]*agg{}
+	for _, row := range rows {
+		name := canonicalName(row.Tag)
+		item := merged[name]
+		if item == nil {
+			item = &agg{}
+			merged[name] = item
+		}
+		item.count += row.QuestionCount
+		item.answers += row.Answers
+		item.views += row.Views
 	}
-	for i := range out {
-		out[i].AverageAnswers = round2(out[i].AverageAnswers)
-		out[i].AverageViews = round2(out[i].AverageViews)
+
+	out := make([]models.EngagementByTech, 0, len(merged))
+	for tag, item := range merged {
+		if item.count == 0 {
+			continue
+		}
+		out = append(out, models.EngagementByTech{
+			Tag:            tag,
+			AverageAnswers: round2(float64(item.answers) / float64(item.count)),
+			AverageViews:   round2(float64(item.views) / float64(item.count)),
+		})
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AverageAnswers > out[j].AverageAnswers })
 	return out, nil
 }

@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"StackStats/services/data/internal/cache"
 	"StackStats/services/data/internal/models"
@@ -12,16 +14,43 @@ import (
 )
 
 type Server struct {
-	repo   *repository.QuestionRepo
-	logger *slog.Logger
-	mux    *http.ServeMux
-	cache  *cache.Store
+	repo     *repository.QuestionRepo
+	logger   *slog.Logger
+	mux      *http.ServeMux
+	cache    *cache.Store
+	inflight sync.Map
 }
 
 func New(repo *repository.QuestionRepo, logger *slog.Logger, store *cache.Store) *Server {
 	s := &Server{repo: repo, logger: logger, mux: http.NewServeMux(), cache: store}
 	s.routes()
 	return s
+}
+
+func (s *Server) WarmAnalyticsCache() {
+	go func() {
+		_, _ = s.computeCached("stats", func() (any, error) {
+			return s.repo.Analysis(context.Background())
+		})
+	}()
+	go func() {
+		_, _ = s.computeCached("popularity", func() (any, error) {
+			technologies, err := s.repo.PopularityByMonth(context.Background())
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"technologies": technologies}, nil
+		})
+	}()
+	go func() {
+		_, _ = s.computeCached("engagement", func() (any, error) {
+			metrics, err := s.repo.EngagementByTechnology(context.Background())
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"technologies": metrics}, nil
+		})
+	}()
 }
 
 func (s *Server) Handler() http.Handler {
@@ -52,7 +81,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveCached(w, r, "stats", "failed to build analysis", func() (any, error) {
-		return s.repo.Analysis(r.Context())
+		return s.repo.Analysis(context.WithoutCancel(r.Context()))
 	})
 }
 
@@ -62,7 +91,7 @@ func (s *Server) handlePopularity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveCached(w, r, "popularity", "failed to build popularity analysis", func() (any, error) {
-		technologies, err := s.repo.PopularityByMonth(r.Context())
+		technologies, err := s.repo.PopularityByMonth(context.WithoutCancel(r.Context()))
 		if err != nil {
 			return nil, err
 		}
@@ -76,7 +105,7 @@ func (s *Server) handleEngagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveCached(w, r, "engagement", "failed to build engagement analysis", func() (any, error) {
-		metrics, err := s.repo.EngagementByTechnology(r.Context())
+		metrics, err := s.repo.EngagementByTechnology(context.WithoutCancel(r.Context()))
 		if err != nil {
 			return nil, err
 		}
@@ -180,26 +209,50 @@ func (s *Server) serveCached(
 		return
 	}
 
-	payload, err := compute()
+	body, err := s.computeCached(key, compute)
 	if err != nil {
 		s.logger.Error(errMsg, "err", err)
 		writeErr(w, http.StatusInternalServerError, errMsg)
 		return
 	}
 
-	body, err := json.Marshal(payload)
-	if err != nil {
-		s.logger.Error("marshal cached payload failed", "err", err)
-		writeErr(w, http.StatusInternalServerError, errMsg)
-		return
-	}
-	body = append(body, '\n')
-	s.cache.Set(key, body)
-
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Cache", "MISS")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+type cachedResult struct {
+	body []byte
+	err  error
+}
+
+func (s *Server) computeCached(key string, compute func() (any, error)) ([]byte, error) {
+	if body, ok := s.cache.Get(key); ok {
+		return body, nil
+	}
+
+	actual, loaded := s.inflight.LoadOrStore(key, make(chan cachedResult, 1))
+	ch := actual.(chan cachedResult)
+	if loaded {
+		res := <-ch
+		ch <- res
+		return res.body, res.err
+	}
+
+	payload, err := compute()
+	var body []byte
+	if err == nil {
+		body, err = json.Marshal(payload)
+		if err == nil {
+			body = append(body, '\n')
+			s.cache.Set(key, body)
+		}
+	}
+	res := cachedResult{body: body, err: err}
+	ch <- res
+	s.inflight.Delete(key)
+	return res.body, res.err
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -63,9 +63,11 @@ func main() {
 		logg.Warn("ensure indexes", "err", err)
 	}
 
-	store := cache.New(2 * time.Minute)
+	store := cache.New(30 * time.Minute)
 	h := handler.NewQuestionHandler(repo, store)
 	api := httpapi.New(repo, logg, store)
+	api.WarmAnalyticsCache()
+	logg.Info("analytics cache warm started")
 
 	lis, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
