@@ -176,6 +176,7 @@ export default function App() {
                             <Tooltip
                                 labelFormatter={(value) => value}
                                 formatter={(value, name) => [value, name]}
+                                itemSorter={(item) => -Number(item.value ?? 0)}
                             />
                             <Legend
                                 layout="horizontal"
