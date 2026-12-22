@@ -6,6 +6,7 @@ import {
     LineChart,
     CartesianGrid,
     Legend,
+    ReferenceLine,
     ResponsiveContainer,
     Tooltip,
     XAxis,
@@ -24,6 +25,42 @@ import {
 import {readDashboardCache, writeDashboardCache} from './cache'
 
 const cachedDashboard = typeof window !== 'undefined' ? readDashboardCache() : null
+
+const AXIS_TICK = {fontSize: 14, fontWeight: 300}
+const GRID_STROKE = '#dbe4f0'
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function buildTicks(maxValue: number, step: number): number[] {
+    const safeMax = Number.isFinite(maxValue) && maxValue > 0 ? maxValue : step
+    const stepCount = Math.max(1, Math.ceil(safeMax / step - 1e-9))
+    return Array.from({length: stepCount + 1}, (_, index) => Number((index * step).toFixed(4)))
+}
+
+function formatThousands(value: number): string {
+    if (!value) return '0'
+    const thousands = value / 1000
+    if (Number.isInteger(thousands * 2)) return `${thousands}к`
+    return String(value)
+}
+
+function formatMonthYear(value: string): string {
+    const [year, month] = value.split('-')
+    const monthIndex = Number(month) - 1
+    return `${MONTHS_EN[monthIndex] ?? month} ${year}`
+}
+
+function yAxisLabel(value: string) {
+    return {
+        value,
+        angle: -90,
+        position: 'insideLeft' as const,
+        style: {...AXIS_TICK, textAnchor: 'middle', fill: '#0f2744'},
+    }
+}
+
+function formatDecimalTick(value: number): string {
+    return String(Number(value))
+}
 
 export default function App() {
     const [analysis, setAnalysis] = useState<Analysis | null>(cachedDashboard?.analysis ?? null)
@@ -125,6 +162,32 @@ export default function App() {
         })
     }, [popularity])
 
+    const popularityYTicks = useMemo(() => {
+        let max = 0
+        for (const row of popularityChartData) {
+            for (const tech of popularity) {
+                const value = Number(row[tech.tag] ?? 0)
+                if (value > max) max = value
+            }
+        }
+        return buildTicks(max, 5_000)
+    }, [popularity, popularityChartData])
+
+    const totalsYTicks = useMemo(() => {
+        const max = solvedBars.reduce((current, row) => Math.max(current, row.total), 0)
+        return buildTicks(max, 250_000)
+    }, [solvedBars])
+
+    const answersYTicks = useMemo(() => {
+        const max = engagementChartData.reduce((current, row) => Math.max(current, row.average_answers), 0)
+        return buildTicks(max, 0.25)
+    }, [engagementChartData])
+
+    const viewsYTicks = useMemo(() => {
+        const max = engagementChartData.reduce((current, row) => Math.max(current, row.average_views), 0)
+        return buildTicks(max, 500)
+    }, [engagementChartData])
+
     const popularityColors = [
         '#2563eb', '#0f766e', '#dc2626', '#7c3aed', '#d97706',
         '#0891b2', '#be123c', '#4d7c0f', '#9333ea', '#c2410c',
@@ -163,18 +226,31 @@ export default function App() {
                     <ResponsiveContainer width="100%" height="100%">
                         <LineChart
                             data={popularityChartData}
-                            margin={{top: 12, right: 24, bottom: 12, left: 8}}
+                            margin={{top: 12, right: 24, bottom: 12, left: 28}}
                         >
-                            <CartesianGrid strokeDasharray="3 3" stroke="#dbe4f0"/>
+                            <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
                             <XAxis
                                 dataKey="date"
-                                tick={{fontSize: 11}}
-                                minTickGap={28}
-                                tickFormatter={(value: string) => value.slice(2)}
+                                tick={AXIS_TICK}
+                                interval="preserveStartEnd"
+                                minTickGap={12}
+                                angle={-30}
+                                textAnchor="end"
+                                height={88}
+                                tickFormatter={formatMonthYear}
                             />
-                            <YAxis allowDecimals={false} width={56} tick={{fontSize: 11}}/>
+                            <YAxis
+                                allowDecimals={false}
+                                width={78}
+                                ticks={popularityYTicks}
+                                domain={[0, popularityYTicks[popularityYTicks.length - 1]]}
+                                interval={0}
+                                tickFormatter={formatThousands}
+                                tick={AXIS_TICK}
+                                label={yAxisLabel('Количество вопросов, шт')}
+                            />
                             <Tooltip
-                                labelFormatter={(value) => value}
+                                labelFormatter={(value) => formatMonthYear(String(value))}
                                 formatter={(value, name) => [value, name]}
                                 itemSorter={(item) => -Number(item.value ?? 0)}
                             />
@@ -183,7 +259,7 @@ export default function App() {
                                 verticalAlign="bottom"
                                 align="center"
                                 iconType="plainline"
-                                wrapperStyle={{fontSize: '11px', paddingTop: '18px'}}
+                                wrapperStyle={{fontSize: '14px', fontWeight: 300, paddingTop: '18px'}}
                             />
                             {popularity.map((tech, index) => (
                                 <Line
@@ -210,13 +286,22 @@ export default function App() {
                 <h2>Общее количество вопросов, содержащих соответствующие технологические теги</h2>
                 <div className="chart chart--wide">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={solvedBars} barCategoryGap="25%" barGap={-28}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#dbe4f0"/>
-                            <XAxis dataKey="tag" tick={{fontSize: 11}} interval={0} angle={-30} textAnchor="end"
-                                   height={80}/>
-                            <YAxis allowDecimals={false}/>
+                        <BarChart data={solvedBars} barCategoryGap="25%" barGap={-28} margin={{top: 8, right: 16, bottom: 8, left: 20}}>
+                            <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
+                            <XAxis dataKey="tag" tick={AXIS_TICK} interval={0} angle={-30} textAnchor="end"
+                                   height={88}/>
+                            <YAxis
+                                allowDecimals={false}
+                                width={84}
+                                ticks={totalsYTicks}
+                                domain={[0, totalsYTicks[totalsYTicks.length - 1]]}
+                                interval={0}
+                                tickFormatter={formatThousands}
+                                tick={AXIS_TICK}
+                                label={yAxisLabel('Количество вопросов, шт')}
+                            />
                             <Tooltip/>
-                            <Legend/>
+                            <Legend wrapperStyle={{fontSize: '14px', fontWeight: 300}}/>
                             <Bar dataKey="total" name="Всего вопросов" fill="#93c5fd" barSize={28}
                                  radius={[6, 6, 0, 0]}/>
                             <Bar dataKey="answered" name="С принятым ответом" fill="#0f766e" barSize={28}
@@ -231,14 +316,18 @@ export default function App() {
                     технологические теги</h2>
                 <div className="chart chart--wide">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={solvedBars} barCategoryGap="25%">
-                            <CartesianGrid strokeDasharray="3 3" stroke="#dbe4f0"/>
-                            <XAxis dataKey="tag" tick={{fontSize: 11}} interval={0} angle={-30} textAnchor="end"
-                                   height={80}/>
-                            <YAxis domain={[0, 100]} tickFormatter={(value) => `${value}%`}/>
+                        <BarChart data={solvedBars} barCategoryGap="25%" margin={{top: 8, right: 16, bottom: 8, left: 28}}>
+                            <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
+                            <XAxis dataKey="tag" tick={AXIS_TICK} interval={0} angle={-30} textAnchor="end"
+                                   height={88}/>
+                            <YAxis
+                                domain={[0, 100]}
+                                width={78}
+                                tick={AXIS_TICK}
+                                label={yAxisLabel('Доля вопросов с принятым ответом, %')}
+                            />
                             <Tooltip
                                 formatter={(value) => [`${Number(value).toFixed(2)}%`, 'С принятым ответом']}/>
-                            <Legend/>
                             <Bar dataKey="solved_percent" name="С принятым ответом" fill="#8b5cf6" barSize={28}
                                  radius={[6, 6, 0, 0]}/>
                         </BarChart>
@@ -250,13 +339,22 @@ export default function App() {
                 <h2>Среднее количество ответов на вопрос в разрезе технологических тегов</h2>
                 <div className="chart chart--wide">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={engagementChartData} barCategoryGap="25%">
-                            <CartesianGrid strokeDasharray="3 3" stroke="#dbe4f0"/>
-                            <XAxis dataKey="tag" tick={{fontSize: 11}} interval={0} angle={-30} textAnchor="end"
-                                   height={80}/>
-                            <YAxis allowDecimals={true}/>
+                        <BarChart data={engagementChartData} barCategoryGap="25%" margin={{top: 8, right: 16, bottom: 8, left: 20}}>
+                            <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
+                            <XAxis dataKey="tag" tick={AXIS_TICK} interval={0} angle={-30} textAnchor="end"
+                                   height={88}/>
+                            <YAxis
+                                allowDecimals={true}
+                                width={78}
+                                ticks={answersYTicks}
+                                domain={[0, answersYTicks[answersYTicks.length - 1]]}
+                                interval={0}
+                                tickFormatter={formatDecimalTick}
+                                tick={AXIS_TICK}
+                                label={yAxisLabel('Ответов на вопрос, шт')}
+                            />
+                            <ReferenceLine y={1} stroke="#94a3b8" strokeWidth={2}/>
                             <Tooltip formatter={(value) => [Number(value).toFixed(2), 'Ответов на вопрос']}/>
-                            <Legend/>
                             <Bar dataKey="average_answers" name="Среднее количество ответов" fill="#d97706"
                                  barSize={28}
                                  radius={[6, 6, 0, 0]}/>
@@ -269,13 +367,21 @@ export default function App() {
                 <h2>Среднее количество просмотров вопроса в разрезе технологических тегов</h2>
                 <div className="chart chart--wide">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={engagementChartData} barCategoryGap="25%">
-                            <CartesianGrid strokeDasharray="3 3" stroke="#dbe4f0"/>
-                            <XAxis dataKey="tag" tick={{fontSize: 11}} interval={0} angle={-30} textAnchor="end"
-                                   height={80}/>
-                            <YAxis allowDecimals={true}/>
+                        <BarChart data={engagementChartData} barCategoryGap="25%" margin={{top: 8, right: 16, bottom: 8, left: 20}}>
+                            <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
+                            <XAxis dataKey="tag" tick={AXIS_TICK} interval={0} angle={-30} textAnchor="end"
+                                   height={88}/>
+                            <YAxis
+                                allowDecimals={true}
+                                width={78}
+                                ticks={viewsYTicks}
+                                domain={[0, viewsYTicks[viewsYTicks.length - 1]]}
+                                interval={0}
+                                tickFormatter={formatThousands}
+                                tick={AXIS_TICK}
+                                label={yAxisLabel('Просмотров на вопрос, шт')}
+                            />
                             <Tooltip formatter={(value) => [Number(value).toFixed(2), 'Просмотров вопроса']}/>
-                            <Legend/>
                             <Bar dataKey="average_views" name="Среднее количество просмотров" fill="#0891b2"
                                  barSize={28} radius={[6, 6, 0, 0]}/>
                         </BarChart>
