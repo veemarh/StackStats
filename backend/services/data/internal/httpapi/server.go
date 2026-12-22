@@ -62,7 +62,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/stats", s.handleStats)
 	s.mux.HandleFunc("/api/popularity", s.handlePopularity)
 	s.mux.HandleFunc("/api/engagement", s.handleEngagement)
-	s.mux.HandleFunc("/api/analysis", s.handleStats)
 	s.mux.HandleFunc("/api/questions/count", s.handleQuestionsCount)
 	s.mux.HandleFunc("/api/questions", s.handleQuestions)
 }
