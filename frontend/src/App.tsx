@@ -21,17 +21,20 @@ import {
     fetchEngagement,
     type EngagementByTech,
 } from './api'
+import {readDashboardCache, writeDashboardCache} from './cache'
+
+const cachedDashboard = typeof window !== 'undefined' ? readDashboardCache() : null
 
 export default function App() {
-    const [analysis, setAnalysis] = useState<Analysis | null>(null)
-    const [questions, setQuestions] = useState<Question[]>([])
-    const [engagement, setEngagement] = useState<EngagementByTech[]>([])
-    const [popularity, setPopularity] = useState<TechnologyPopularity[]>([])
+    const [analysis, setAnalysis] = useState<Analysis | null>(cachedDashboard?.analysis ?? null)
+    const [questions, setQuestions] = useState<Question[]>(cachedDashboard?.questions ?? [])
+    const [engagement, setEngagement] = useState<EngagementByTech[]>(cachedDashboard?.engagement ?? [])
+    const [popularity, setPopularity] = useState<TechnologyPopularity[]>(cachedDashboard?.popularity ?? [])
     const [error, setError] = useState('')
-    const [loading, setLoading] = useState(true)
+    const [loading, setLoading] = useState(!cachedDashboard)
 
-    const load = useCallback(async () => {
-        setLoading(true)
+    const load = useCallback(async (silent = false) => {
+        if (!silent) setLoading(true)
         setError('')
         try {
             const [nextAnalysis, nextQuestions, nextPopularity, nextEngagement] = await Promise.all([
@@ -44,6 +47,12 @@ export default function App() {
             setQuestions(nextQuestions.items)
             setPopularity(nextPopularity.technologies)
             setEngagement(nextEngagement.technologies)
+            writeDashboardCache({
+                analysis: nextAnalysis,
+                questions: nextQuestions.items,
+                popularity: nextPopularity.technologies,
+                engagement: nextEngagement.technologies,
+            })
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Ошибка загрузки')
         } finally {
@@ -52,8 +61,8 @@ export default function App() {
     }, [])
 
     useEffect(() => {
-        void load()
-        const id = window.setInterval(() => void load(), 30_000)
+        void load(Boolean(cachedDashboard))
+        const id = window.setInterval(() => void load(true), 30_000)
         return () => window.clearInterval(id)
     }, [load])
 

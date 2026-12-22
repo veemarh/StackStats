@@ -4,17 +4,19 @@ import (
 	"context"
 
 	questionv1 "StackStats/gen/go/question/v1"
+	"StackStats/services/data/internal/cache"
 	"StackStats/services/data/internal/models"
 	"StackStats/services/data/internal/repository"
 )
 
 type QuestionHandler struct {
 	questionv1.UnimplementedQuestionServiceServer
-	repo *repository.QuestionRepo
+	repo  *repository.QuestionRepo
+	cache *cache.Store
 }
 
-func NewQuestionHandler(repo *repository.QuestionRepo) *QuestionHandler {
-	return &QuestionHandler{repo: repo}
+func NewQuestionHandler(repo *repository.QuestionRepo, store *cache.Store) *QuestionHandler {
+	return &QuestionHandler{repo: repo, cache: store}
 }
 
 func (h *QuestionHandler) SaveQuestions(
@@ -33,6 +35,9 @@ func (h *QuestionHandler) SaveQuestions(
 	saved, duplicates, err := h.repo.SaveMany(ctx, items)
 	if err != nil {
 		return nil, err
+	}
+	if saved > 0 {
+		h.cache.Clear()
 	}
 	return &questionv1.SaveQuestionsResponse{
 		Saved:      saved,

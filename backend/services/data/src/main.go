@@ -18,6 +18,7 @@ import (
 
 	questionv1 "StackStats/gen/go/question/v1"
 	"StackStats/pkg/logger"
+	"StackStats/services/data/internal/cache"
 	"StackStats/services/data/internal/config"
 	"StackStats/services/data/internal/handler"
 	"StackStats/services/data/internal/httpapi"
@@ -62,8 +63,9 @@ func main() {
 		logg.Warn("ensure indexes", "err", err)
 	}
 
-	h := handler.NewQuestionHandler(repo)
-	api := httpapi.New(repo, logg)
+	store := cache.New(2 * time.Minute)
+	h := handler.NewQuestionHandler(repo, store)
+	api := httpapi.New(repo, logg, store)
 
 	lis, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {

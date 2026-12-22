@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"StackStats/services/data/internal/cache"
 	"StackStats/services/data/internal/models"
 	"StackStats/services/data/internal/repository"
 )
@@ -14,10 +15,11 @@ type Server struct {
 	repo   *repository.QuestionRepo
 	logger *slog.Logger
 	mux    *http.ServeMux
+	cache  *cache.Store
 }
 
-func New(repo *repository.QuestionRepo, logger *slog.Logger) *Server {
-	s := &Server{repo: repo, logger: logger, mux: http.NewServeMux()}
+func New(repo *repository.QuestionRepo, logger *slog.Logger, store *cache.Store) *Server {
+	s := &Server{repo: repo, logger: logger, mux: http.NewServeMux(), cache: store}
 	s.routes()
 	return s
 }
@@ -49,13 +51,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	stats, err := s.repo.Analysis(r.Context())
-	if err != nil {
-		s.logger.Error("analysis failed", "err", err)
-		writeErr(w, http.StatusInternalServerError, "failed to build analysis")
-		return
-	}
-	writeJSON(w, http.StatusOK, stats)
+	s.serveCached(w, r, "stats", "failed to build analysis", func() (any, error) {
+		return s.repo.Analysis(r.Context())
+	})
 }
 
 func (s *Server) handlePopularity(w http.ResponseWriter, r *http.Request) {
@@ -63,14 +61,13 @@ func (s *Server) handlePopularity(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	technologies, err := s.repo.PopularityByMonth(r.Context())
-
-	if err != nil {
-		s.logger.Error("popularity analysis failed", "err", err)
-		writeErr(w, http.StatusInternalServerError, "failed to build popularity analysis")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"technologies": technologies})
+	s.serveCached(w, r, "popularity", "failed to build popularity analysis", func() (any, error) {
+		technologies, err := s.repo.PopularityByMonth(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"technologies": technologies}, nil
+	})
 }
 
 func (s *Server) handleEngagement(w http.ResponseWriter, r *http.Request) {
@@ -78,13 +75,13 @@ func (s *Server) handleEngagement(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	metrics, err := s.repo.EngagementByTechnology(r.Context())
-	if err != nil {
-		s.logger.Error("engagement analysis failed", "err", err)
-		writeErr(w, http.StatusInternalServerError, "failed to build engagement analysis")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"technologies": metrics})
+	s.serveCached(w, r, "engagement", "failed to build engagement analysis", func() (any, error) {
+		metrics, err := s.repo.EngagementByTechnology(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"technologies": metrics}, nil
+	})
 }
 
 func (s *Server) handleQuestions(w http.ResponseWriter, r *http.Request) {
@@ -136,13 +133,13 @@ func (s *Server) handleListQuestions(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	items, err := s.repo.List(r.Context(), limit)
-	if err != nil {
-		s.logger.Error("list questions failed", "err", err)
-		writeErr(w, http.StatusInternalServerError, "failed to list questions")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	s.serveCached(w, r, "questions:"+strconv.FormatInt(limit, 10), "failed to list questions", func() (any, error) {
+		items, err := s.repo.List(r.Context(), limit)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"items": items}, nil
+	})
 }
 
 func (s *Server) handleSaveQuestions(w http.ResponseWriter, r *http.Request) {
@@ -159,10 +156,50 @@ func (s *Server) handleSaveQuestions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed to save questions")
 		return
 	}
+	if saved > 0 {
+		s.cache.Clear()
+	}
 	writeJSON(w, http.StatusOK, map[string]int32{
 		"saved":      saved,
 		"duplicates": duplicates,
 	})
+}
+
+func (s *Server) serveCached(
+	w http.ResponseWriter,
+	r *http.Request,
+	key string,
+	errMsg string,
+	compute func() (any, error),
+) {
+	if body, ok := s.cache.Get(key); ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Cache", "HIT")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+		return
+	}
+
+	payload, err := compute()
+	if err != nil {
+		s.logger.Error(errMsg, "err", err)
+		writeErr(w, http.StatusInternalServerError, errMsg)
+		return
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		s.logger.Error("marshal cached payload failed", "err", err)
+		writeErr(w, http.StatusInternalServerError, errMsg)
+		return
+	}
+	body = append(body, '\n')
+	s.cache.Set(key, body)
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Cache", "MISS")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
