@@ -23,12 +23,19 @@ import {
     type EngagementByTech,
 } from './api'
 import {readDashboardCache, writeDashboardCache} from './cache'
+import {
+    LANGUAGES,
+    readStoredLang,
+    translations,
+    writeStoredLang,
+    type Lang,
+} from './i18n'
 
 const cachedDashboard = typeof window !== 'undefined' ? readDashboardCache() : null
+const initialLang = typeof window !== 'undefined' ? readStoredLang() : 'ru'
 
 const AXIS_TICK = {fontSize: 14, fontWeight: 300}
 const GRID_STROKE = '#dbe4f0'
-const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 function buildTicks(maxValue: number, step: number): number[] {
     const safeMax = Number.isFinite(maxValue) && maxValue > 0 ? maxValue : step
@@ -36,17 +43,17 @@ function buildTicks(maxValue: number, step: number): number[] {
     return Array.from({length: stepCount + 1}, (_, index) => Number((index * step).toFixed(4)))
 }
 
-function formatThousands(value: number): string {
+function formatThousands(value: number, suffix: string): string {
     if (!value) return '0'
     const thousands = value / 1000
-    if (Number.isInteger(thousands * 2)) return `${thousands}к`
+    if (Number.isInteger(thousands * 2)) return `${thousands}${suffix}`
     return String(value)
 }
 
-function formatMonthYear(value: string): string {
+function formatMonthYear(value: string, months: readonly string[]): string {
     const [year, month] = value.split('-')
     const monthIndex = Number(month) - 1
-    return `${MONTHS_EN[monthIndex] ?? month} ${year}`
+    return `${months[monthIndex] ?? month} ${year}`
 }
 
 function yAxisLabel(value: string) {
@@ -63,12 +70,25 @@ function formatDecimalTick(value: number): string {
 }
 
 export default function App() {
+    const [lang, setLang] = useState<Lang>(initialLang)
     const [analysis, setAnalysis] = useState<Analysis | null>(cachedDashboard?.analysis ?? null)
     const [questions, setQuestions] = useState<Question[]>(cachedDashboard?.questions ?? [])
     const [engagement, setEngagement] = useState<EngagementByTech[]>(cachedDashboard?.engagement ?? [])
     const [popularity, setPopularity] = useState<TechnologyPopularity[]>(cachedDashboard?.popularity ?? [])
     const [error, setError] = useState('')
     const [loading, setLoading] = useState(!cachedDashboard)
+
+    const t = translations[lang]
+
+    const changeLang = useCallback((next: Lang) => {
+        setLang(next)
+        writeStoredLang(next)
+    }, [])
+
+    useEffect(() => {
+        document.documentElement.lang = lang
+        document.title = 'StackStats'
+    }, [lang])
 
     const load = useCallback(async (silent = false) => {
         if (!silent) setLoading(true)
@@ -91,7 +111,7 @@ export default function App() {
                 engagement: nextEngagement.technologies,
             })
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Ошибка загрузки')
+            setError(err instanceof Error ? err.message : 'load')
         } finally {
             setLoading(false)
         }
@@ -195,33 +215,49 @@ export default function App() {
         '#0e7490', '#9f1239', '#65a30d', '#6d28d9', '#ea580c', '#475569',
     ]
 
+    const formatAxisMonth = (value: string) => formatMonthYear(value, t.months)
+    const formatAxisThousands = (value: number) => formatThousands(value, t.thousandsSuffix)
+    const errorText = error === 'load' ? t.loadError : error
+
     return (
         <div className="page">
             <header className="hero">
                 <div>
                     <h1>StackStats</h1>
                     <p className="eyebrow">
-                        Анализ вопросов Stack Overflow с использованием Stack Exchange API
+                        {t.eyebrow}
                     </p>
+                </div>
+                <div className="lang-switch" role="group" aria-label={t.language}>
+                    {LANGUAGES.map((code) => (
+                        <button
+                            key={code}
+                            type="button"
+                            className={lang === code ? 'lang-btn is-active' : 'lang-btn'}
+                            aria-pressed={lang === code}
+                            onClick={() => changeLang(code)}
+                        >
+                            {code.toUpperCase()}
+                        </button>
+                    ))}
                 </div>
             </header>
 
-            {error ? <p className="error">{error}</p> : null}
+            {error ? <p className="error">{errorText}</p> : null}
 
             <section className="cards">
                 <article className="card">
-                    <span>Вопросы</span>
+                    <span>{t.questions}</span>
                     <strong>{analysis?.total_questions ?? '—'}</strong>
                 </article>
                 <article className="card">
-                    <span>Технологии</span>
+                    <span>{t.technologies}</span>
                     <strong>{solvedBars.length || '—'}</strong>
                 </article>
             </section>
 
             <section className="panel">
-                <h2>Динамика количества вопросов по месяцам в разрезе технологических тегов за период с января 2019 года
-                    по декабрь 2026 года</h2>
+                <h2>{t.popularityTitle}</h2>
                 <div className="popularity-chart popularity-chart--combined">
                     <ResponsiveContainer width="100%" height="100%">
                         <LineChart
@@ -237,7 +273,7 @@ export default function App() {
                                 angle={-30}
                                 textAnchor="end"
                                 height={88}
-                                tickFormatter={formatMonthYear}
+                                tickFormatter={formatAxisMonth}
                             />
                             <YAxis
                                 allowDecimals={false}
@@ -245,12 +281,12 @@ export default function App() {
                                 ticks={popularityYTicks}
                                 domain={[0, popularityYTicks[popularityYTicks.length - 1]]}
                                 interval={0}
-                                tickFormatter={formatThousands}
+                                tickFormatter={formatAxisThousands}
                                 tick={AXIS_TICK}
-                                label={yAxisLabel('Количество вопросов, шт')}
+                                label={yAxisLabel(t.questionsCount)}
                             />
                             <Tooltip
-                                labelFormatter={(value) => formatMonthYear(String(value))}
+                                labelFormatter={(value) => formatAxisMonth(String(value))}
                                 formatter={(value, name) => [value, name]}
                                 itemSorter={(item) => -Number(item.value ?? 0)}
                             />
@@ -278,15 +314,16 @@ export default function App() {
                     </ResponsiveContainer>
                 </div>
                 {!popularity.length && !loading ? (
-                    <p className="muted">Нет данных.</p>
+                    <p className="muted">{t.noData}</p>
                 ) : null}
             </section>
 
             <section className="panel">
-                <h2>Общее количество вопросов, содержащих соответствующие технологические теги</h2>
+                <h2>{t.totalsTitle}</h2>
                 <div className="chart chart--wide">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={solvedBars} barCategoryGap="25%" barGap={-28} margin={{top: 8, right: 16, bottom: 8, left: 20}}>
+                        <BarChart data={solvedBars} barCategoryGap="25%" barGap={-28}
+                                  margin={{top: 8, right: 16, bottom: 8, left: 20}}>
                             <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
                             <XAxis dataKey="tag" tick={AXIS_TICK} interval={0} angle={-30} textAnchor="end"
                                    height={88}/>
@@ -296,15 +333,15 @@ export default function App() {
                                 ticks={totalsYTicks}
                                 domain={[0, totalsYTicks[totalsYTicks.length - 1]]}
                                 interval={0}
-                                tickFormatter={formatThousands}
+                                tickFormatter={formatAxisThousands}
                                 tick={AXIS_TICK}
-                                label={yAxisLabel('Количество вопросов, шт')}
+                                label={yAxisLabel(t.questionsCount)}
                             />
                             <Tooltip/>
                             <Legend wrapperStyle={{fontSize: '14px', fontWeight: 300}}/>
-                            <Bar dataKey="total" name="Всего вопросов" fill="#93c5fd" barSize={28}
+                            <Bar dataKey="total" name={t.totalQuestions} fill="#93c5fd" barSize={28}
                                  radius={[6, 6, 0, 0]}/>
-                            <Bar dataKey="answered" name="С принятым ответом" fill="#0f766e" barSize={28}
+                            <Bar dataKey="answered" name={t.withAcceptedAnswer} fill="#0f766e" barSize={28}
                                  radius={[6, 6, 0, 0]}/>
                         </BarChart>
                     </ResponsiveContainer>
@@ -312,11 +349,11 @@ export default function App() {
             </section>
 
             <section className="panel">
-                <h2>Доля вопросов с принятым ответом в общем количестве вопросов, содержащих соответствующие
-                    технологические теги</h2>
+                <h2>{t.solvedShareTitle}</h2>
                 <div className="chart chart--wide">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={solvedBars} barCategoryGap="25%" margin={{top: 8, right: 16, bottom: 8, left: 28}}>
+                        <BarChart data={solvedBars} barCategoryGap="25%"
+                                  margin={{top: 8, right: 16, bottom: 8, left: 28}}>
                             <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
                             <XAxis dataKey="tag" tick={AXIS_TICK} interval={0} angle={-30} textAnchor="end"
                                    height={88}/>
@@ -324,11 +361,11 @@ export default function App() {
                                 domain={[0, 100]}
                                 width={78}
                                 tick={AXIS_TICK}
-                                label={yAxisLabel('Доля вопросов с принятым ответом, %')}
+                                label={yAxisLabel(t.solvedShareAxis)}
                             />
                             <Tooltip
-                                formatter={(value) => [`${Number(value).toFixed(2)}%`, 'С принятым ответом']}/>
-                            <Bar dataKey="solved_percent" name="С принятым ответом" fill="#8b5cf6" barSize={28}
+                                formatter={(value) => [`${Number(value).toFixed(2)}%`, t.withAcceptedAnswer]}/>
+                            <Bar dataKey="solved_percent" name={t.withAcceptedAnswer} fill="#8b5cf6" barSize={28}
                                  radius={[6, 6, 0, 0]}/>
                         </BarChart>
                     </ResponsiveContainer>
@@ -336,10 +373,11 @@ export default function App() {
             </section>
 
             <section className="panel">
-                <h2>Среднее количество ответов на вопрос в разрезе технологических тегов</h2>
+                <h2>{t.answersTitle}</h2>
                 <div className="chart chart--wide">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={engagementChartData} barCategoryGap="25%" margin={{top: 8, right: 16, bottom: 8, left: 20}}>
+                        <BarChart data={engagementChartData} barCategoryGap="25%"
+                                  margin={{top: 8, right: 16, bottom: 8, left: 20}}>
                             <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
                             <XAxis dataKey="tag" tick={AXIS_TICK} interval={0} angle={-30} textAnchor="end"
                                    height={88}/>
@@ -351,11 +389,11 @@ export default function App() {
                                 interval={0}
                                 tickFormatter={formatDecimalTick}
                                 tick={AXIS_TICK}
-                                label={yAxisLabel('Ответов на вопрос, шт')}
+                                label={yAxisLabel(t.answersPerQuestionAxis)}
                             />
                             <ReferenceLine y={1} stroke="#94a3b8" strokeWidth={2}/>
-                            <Tooltip formatter={(value) => [Number(value).toFixed(2), 'Ответов на вопрос']}/>
-                            <Bar dataKey="average_answers" name="Среднее количество ответов" fill="#d97706"
+                            <Tooltip formatter={(value) => [Number(value).toFixed(2), t.answersPerQuestion]}/>
+                            <Bar dataKey="average_answers" name={t.averageAnswers} fill="#d97706"
                                  barSize={28}
                                  radius={[6, 6, 0, 0]}/>
                         </BarChart>
@@ -364,10 +402,11 @@ export default function App() {
             </section>
 
             <section className="panel">
-                <h2>Среднее количество просмотров вопроса в разрезе технологических тегов</h2>
+                <h2>{t.viewsTitle}</h2>
                 <div className="chart chart--wide">
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={engagementChartData} barCategoryGap="25%" margin={{top: 8, right: 16, bottom: 8, left: 20}}>
+                        <BarChart data={engagementChartData} barCategoryGap="25%"
+                                  margin={{top: 8, right: 16, bottom: 8, left: 20}}>
                             <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE}/>
                             <XAxis dataKey="tag" tick={AXIS_TICK} interval={0} angle={-30} textAnchor="end"
                                    height={88}/>
@@ -377,12 +416,12 @@ export default function App() {
                                 ticks={viewsYTicks}
                                 domain={[0, viewsYTicks[viewsYTicks.length - 1]]}
                                 interval={0}
-                                tickFormatter={formatThousands}
+                                tickFormatter={formatAxisThousands}
                                 tick={AXIS_TICK}
-                                label={yAxisLabel('Просмотров на вопрос, шт')}
+                                label={yAxisLabel(t.viewsPerQuestionAxis)}
                             />
-                            <Tooltip formatter={(value) => [Number(value).toFixed(2), 'Просмотров вопроса']}/>
-                            <Bar dataKey="average_views" name="Среднее количество просмотров" fill="#0891b2"
+                            <Tooltip formatter={(value) => [Number(value).toFixed(2), t.viewsPerQuestion]}/>
+                            <Bar dataKey="average_views" name={t.averageViews} fill="#0891b2"
                                  barSize={28} radius={[6, 6, 0, 0]}/>
                         </BarChart>
                     </ResponsiveContainer>
@@ -390,14 +429,14 @@ export default function App() {
             </section>
 
             <section className="panel">
-                <h2>Последние вопросы</h2>
+                <h2>{t.latestQuestions}</h2>
                 <div className="table-wrap">
                     <table>
                         <thead>
                         <tr>
-                            <th>Вопрос</th>
-                            <th>Тэги</th>
-                            <th>Оценка</th>
+                            <th>{t.question}</th>
+                            <th>{t.tags}</th>
+                            <th>{t.score}</th>
                         </tr>
                         </thead>
                         <tbody>
@@ -415,7 +454,7 @@ export default function App() {
                         {!questions.length && !loading ? (
                             <tr>
                                 <td colSpan={4} className="muted">
-                                    Нет данных.
+                                    {t.noData}
                                 </td>
                             </tr>
                         ) : null}

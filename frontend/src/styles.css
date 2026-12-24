@@ -39,6 +39,39 @@ a:hover {
     align-items: end;
 }
 
+.lang-switch {
+    display: flex;
+    gap: 0.3rem;
+    padding: 0.22rem;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #dbe4f0;
+    border-radius: 12px;
+    box-shadow: 0 8px 20px rgba(15, 39, 68, 0.04);
+}
+
+.lang-btn {
+    border: 0;
+    background: transparent;
+    color: #64748b;
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 0.42rem 0.72rem;
+    border-radius: 9px;
+    cursor: pointer;
+}
+
+.lang-btn.is-active {
+    background: #2563eb;
+    color: #fff;
+}
+
+.lang-btn:hover:not(.is-active) {
+    background: #eef4ff;
+    color: #1d4ed8;
+}
+
 .eyebrow {
     margin: 0;
     text-transform: uppercase;
@@ -172,6 +205,10 @@ th {
     .hero {
         grid-template-columns: 1fr;
         display: grid;
+    }
+
+    .lang-switch {
+        justify-self: start;
     }
 
     .popularity-grid {
