@@ -1,0 +1,21 @@
+services:
+  mongo:
+    image: mongo:7
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  tests:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.test
+      target: test
+    environment:
+      TEST_MONGO_URI: mongodb://mongo:27017
+    volumes:
+      - ./backend/coverage:/out
+    depends_on:
+      mongo:
+        condition: service_healthy

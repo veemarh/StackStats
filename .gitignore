@@ -20,3 +20,7 @@ Thumbs.db
 # Logs
 *.log
 *.log.*
+
+# Test coverage
+backend/coverage/
+coverage.out

@@ -1,0 +1,18 @@
+FROM golang:1.26-alpine AS deps
+WORKDIR /src
+ENV GOTOOLCHAIN=local
+ENV GOPROXY=https://proxy.golang.org,direct
+COPY go.mod go.sum ./
+RUN set -eux; \
+    for i in 1 2 3 4 5; do \
+      go mod download && exit 0; \
+      echo "go mod download failed, retry $$i"; \
+      sleep 5; \
+    done; \
+    exit 1
+
+FROM deps AS test
+WORKDIR /src
+COPY . .
+ENV TEST_MONGO_URI=mongodb://mongo:27017
+CMD go test ./services/data/... ./services/collector/internal/collector -count=1 -coverprofile=/out/coverage.out -covermode=atomic -coverpkg=./services/data/internal/...,./services/collector/internal/collector && go tool cover -func=/out/coverage.out
