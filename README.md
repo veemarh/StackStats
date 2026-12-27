@@ -70,3 +70,22 @@ curl http://localhost:8081/api/health
 ```bash
 docker compose logs -f collector
 ```
+
+## Тесты
+
+Реализованы модульные и интеграционные тесты для сервисов Data и Collector.
+Тесты запускаются в Docker.
+
+Запустить тесты:
+
+```bash
+docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
+```
+
+Информация о покрытии сохраняется в `backend/coverage/coverage.out`.
+
+Остановить и удалить контейнеры для тестирования:
+
+```bash
+docker compose -f docker-compose.test.yml down
+```
