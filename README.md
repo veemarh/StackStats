@@ -1,90 +1,90 @@
 # StackStats
 
-**StackStats** — приложение для сбора и анализа вопросов Stack Overflow с использованием [Stack Exchange API](https://api.stackexchange.com/)
+**StackStats** is an application for collecting and analyzing Stack Overflow questions using the [Stack Exchange API](https://api.stackexchange.com/)
 
-## Возможности
+## Features
 
-- Сбор вопросов Stack Overflow начиная с 2019 года
-- Анализ количества вопросов по технологическим тегам
-- Расчет доли вопросов с принятым ответом по технологическим тегам
-- Расчет среднего количества ответов на вопрос в разрезе технологических тегов
-- Расчет среднего количества просмотров вопроса в разрезе технологических тегов
+- Collection of Stack Overflow questions posted since 2019
+- Analysis of question counts by technology tag
+- Calculation of the percentage of questions with an accepted answer by technology tag
+- Calculation of the average number of answers per question by technology tag
+- Calculation of the average number of views per question by technology tag
 
-## Технологии
+## Technologies
 
-- **Сервер:** Go, gRPC, Go net/http
-- **Пользовательский интерфейс:** TypeScript, React, Vite, Nginx, Recharts
-- **База данных:** MongoDB
-- **Контейнеризация и развертывание:** Docker, Docker Compose
+- **Server:** Go, gRPC, Go net/http
+- **User interface:** TypeScript, React, Vite, Nginx, Recharts
+- **Database:** MongoDB
+- **Containerization and deployment:** Docker, Docker Compose
 - **Data source:** Stack Exchange API 2.3
 
-## Запуск
-### Требования
+## Running
+### Requirements
 
 - Docker Engine
 - Docker Compose v2
 
-### Подготовка
+### Preparation
 
-Клонируйте репозиторий:
+Clone the repository:
 
 ```bash
 git clone https://github.com/veemarh/StackStats.git
 cd StackStats
 ```
 
-При наличии ключа Stack Exchange API создайте в корневом каталоге проекта файл .env:
+If you have a Stack Exchange API key, create a .env file in the project root:
 
 ```bash
-STACK_API_KEY=<ключ>
+STACK_API_KEY=<key>
 ```
 
-Ключ необязателен, но увеличивает дневную квоту запросов к Stack Exchange API. Без ключа доступная квота существенно ограничена
+The API key is optional, but it increases the daily request quota for the Stack Exchange API. Without a key, the available quota is substantially limited
 
-### Запуск StackStats
+### Starting StackStats
 
-Соберите образы и запустите контейнеры:
+Build the images and start the containers:
 
 ```bash
 docker compose up --build -d
 ```
 
-После запуска веб-интерфейс доступен по адресу:
+After startup, the web interface is available at:
 
 http://localhost:8088
 
-HTTP API сервиса Data доступен по адресу:
+The Data service HTTP API is available at:
 
 http://localhost:8081
 
-### Проверка работы StackStats
+### Verifying StackStats
 
-Проверить доступность сервиса Data можно запросом:
+Check that the Data service is running:
 
 ```bash
 curl http://localhost:8081/api/health
 ```
 
-Посмотреть логи сервиса Collector:
+View the Collector service logs:
 
 ```bash
 docker compose logs -f collector
 ```
 
-## Тесты
+## Tests
 
-Реализованы модульные и интеграционные тесты для сервисов Data и Collector.
-Тесты запускаются в Docker.
+Unit and integration tests are implemented for the Data and Collector services.
+Tests are run in Docker.
 
-Запустить тесты:
+Run the tests:
 
 ```bash
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
 ```
 
-Информация о покрытии сохраняется в `backend/coverage/coverage.out`.
+Coverage information is saved to `backend/coverage/coverage.out`.
 
-Остановить и удалить контейнеры для тестирования:
+Stop and remove the test containers:
 
 ```bash
 docker compose -f docker-compose.test.yml down
