@@ -2,6 +2,8 @@
 
 **StackStats** is an application for collecting and analyzing Stack Overflow questions using the [Stack Exchange API](https://api.stackexchange.com/)
 
+![StackStats dashboard](docs/images/dashboard.png)
+
 ## Features
 
 - Collection of Stack Overflow questions posted since 2019
